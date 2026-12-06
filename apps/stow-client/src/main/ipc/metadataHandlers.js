@@ -5,6 +5,11 @@ const { writeMetadata } = require('../metadata');
 const { getFfmpegPath, getFfprobePath } = require('../binaries');
 const { validateCoverArt } = require('@stowed/core');
 
+/** Best-effort kill for a child process (avoids surfacing a stray throw). */
+function safeKill(proc) {
+  try { proc.kill(); } catch (_) { /* already gone */ }
+}
+
 /**
  * Log image data diagnostic information at key stages.
  */
@@ -43,11 +48,22 @@ function readTagsViaFfprobe(filePath) {
     let stderrBuf = '';
     const proc = spawn(ffprobePath, args, { windowsHide: true });
 
-    proc.stdout.on('data', (data) => { stdout += data.toString(); });
-    proc.stderr.on('data', (data) => { stderrBuf += data.toString(); });
+    // Guard against a hung/corrupt file and unbounded buffers (same limits as
+    // the web server's metadata-read.js).
+    const MAX_STDOUT = 1024 * 1024;
+    const guard = setTimeout(() => safeKill(proc), 30_000);
+
+    proc.stdout.on('data', (data) => {
+      if (stdout.length >= MAX_STDOUT) { safeKill(proc); return; }
+      stdout += data.toString();
+    });
+    proc.stderr.on('data', (data) => {
+      if (stderrBuf.length < 4096) stderrBuf += data.toString();
+    });
 
     proc.on('close', (code) => {
-      if (code !== 0) {
+      clearTimeout(guard);
+      if (code !== 0 || stdout.length > MAX_STDOUT) {
         if (stderrBuf) console.error('[ffprobe] stderr:', stderrBuf.slice(0, 200));
         return resolve({});
       }
@@ -79,6 +95,7 @@ function readTagsViaFfprobe(filePath) {
     });
 
     proc.on('error', (err) => {
+      clearTimeout(guard);
       console.error('[ffprobe] spawn failed:', err.message);
       resolve({});
     });
@@ -110,19 +127,32 @@ function readCoverArtViaFfmpeg(filePath) {
     ];
 
     const chunks = [];
+    let bytesRead = 0;
     let stderrBuf = '';
     const proc = spawn(ffmpegPath, args, { windowsHide: true });
 
-    proc.stdout.on('data', (chunk) => chunks.push(chunk));
-    proc.stderr.on('data', (data) => { stderrBuf += data.toString(); });
+    // Cap extracted cover bytes and kill a hung FFmpeg (mirrors the web
+    // server's metadata-read.js).
+    const MAX_BYTES = 25 * 1024 * 1024;
+    const guard = setTimeout(() => safeKill(proc), 30_000);
+
+    proc.stdout.on('data', (chunk) => {
+      bytesRead += chunk.length;
+      if (bytesRead > MAX_BYTES) { safeKill(proc); return; }
+      chunks.push(chunk);
+    });
+    proc.stderr.on('data', (data) => {
+      if (stderrBuf.length < 8192) stderrBuf += data.toString();
+    });
 
     proc.on('close', (code) => {
+      clearTimeout(guard);
       const rawData = Buffer.concat(chunks);
 
       // Log diagnostics even on failure
       logImageDiagnostics('ffmpeg-cover-extract', rawData, 'image/jpeg');
 
-      if (code !== 0 || rawData.length === 0) {
+      if (code !== 0 || rawData.length === 0 || bytesRead > MAX_BYTES) {
         console.log('[ffmpeg cover] no embedded cover art found (exit code:', code, ')');
         if (stderrBuf) {
           console.warn('[ffmpeg cover] stderr:', stderrBuf.slice(0, 500));
@@ -151,6 +181,7 @@ function readCoverArtViaFfmpeg(filePath) {
     });
 
     proc.on('error', (err) => {
+      clearTimeout(guard);
       console.error('[ffmpeg cover] spawn failed:', err.message);
       resolve(null);
     });

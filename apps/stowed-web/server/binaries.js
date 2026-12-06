@@ -5,9 +5,10 @@ const fs = require('fs');
  * Locate yt-dlp / ffmpeg / ffprobe.
  *
  * In the Docker image these are installed system-wide (ffmpeg via apt,
- * yt-dlp downloaded into /usr/local/bin), so we check PATH first. For local
- * development we fall back to the same per-platform bin/ folder the desktop
- * app used (bin/<platform>/).
+ * yt-dlp installed by pip), and no bin/ folder is shipped, so PATH is used.
+ * For local development the per-platform bin/ folder (bin/<platform>/,
+ * filled by `npm run setup-binaries:web`) is checked FIRST: a stale
+ * system-wide yt-dlp on PATH must not shadow the freshly updated one.
  */
 
 function platform() {
@@ -32,11 +33,12 @@ function findOnPath(name) {
 
 function resolveTool(name) {
   const suffixed = process.platform === 'win32' ? `${name}.exe` : name;
-  const fromPath = findOnPath(suffixed);
-  if (fromPath) return fromPath;
 
   const local = path.join(__dirname, '..', 'bin', platform(), suffixed);
   if (fs.existsSync(local)) return local;
+
+  const fromPath = findOnPath(suffixed);
+  if (fromPath) return fromPath;
 
   throw new Error(
     `${name} not found on PATH or in bin/${platform()}/${suffixed}. ` +

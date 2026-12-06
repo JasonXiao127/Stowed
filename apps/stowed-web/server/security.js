@@ -266,13 +266,21 @@ function validateDownloadUrl(input) {
   if (schemeMatch && !s.includes('://')) {
     const scheme = schemeMatch[1].toLowerCase();
     if (/^(ytsearch|ytmusicsearch|scsearch|soundcloudsearch|bandcampsearch)[a-z0-9]*$/.test(scheme)) return null;
-    if (!/^https?$/.test(scheme)) {
-      // Fall through to URL validation below, which rejects non-http(s).
-    } else {
-      // http: without "//" — fall through to validation (private-IP check applies).
-    }
+    // Any other scheme (http:, file:, ftp:, data:, ...) falls through to URL
+    // validation below, which rejects non-http(s) and checks http(s) targets.
   } else if (!s.includes('://')) {
-    return null;
+    // No scheme at all. yt-dlp "fixes up" URL-like input by prepending
+    // https:// (and treats "//host" as https://host), so the private-target
+    // guard must apply to that interpretation too. Strings that do not parse
+    // as a URL (search phrases, a bare video ID) stay pass-through: yt-dlp
+    // handles those as lookups, not fetches.
+    let fixedUp;
+    try {
+      fixedUp = new URL(s.startsWith('//') ? `https:${s}` : `https://${s}`);
+    } catch (_) {
+      return null;
+    }
+    return checkFetchTarget(fixedUp);
   }
 
   let parsed;
@@ -286,6 +294,16 @@ function validateDownloadUrl(input) {
     return `unsupported protocol "${parsed.protocol.replace(/:$/, '')}" (only http/https URLs are allowed)`;
   }
 
+  return checkFetchTarget(parsed);
+}
+
+/**
+ * Reject loopback/private/reserved literal targets (the classic SSRF
+ * destinations) unless the operator opted out. Hostnames that merely resolve
+ * to private addresses are handled by keeping the container on a restricted
+ * network: resolving here would be a TOCTOU (yt-dlp does its own lookup).
+ */
+function checkFetchTarget(parsed) {
   if (!config.allowPrivateIpUrls) {
     let hostname = parsed.hostname.replace(/^\[|\]$/g, '');
     // A trailing dot ("localhost.") does not change the target.
@@ -294,7 +312,6 @@ function validateDownloadUrl(input) {
       return `target "${parsed.host}" is a local/private/reserved address`;
     }
   }
-
   return null;
 }
 

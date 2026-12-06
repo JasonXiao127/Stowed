@@ -196,6 +196,22 @@ test('validateDownloadUrl blocks scheme variants without "//" (still real URLs)'
   assert.equal(validateDownloadUrl('ytsearch10:never gonna give you up'), null);
 });
 
+test('validateDownloadUrl blocks scheme-less URL-like targets (yt-dlp prepends https)', () => {
+  const { validateDownloadUrl } = require('./security');
+  // yt-dlp warns "The url doesn't specify the protocol, trying with https"
+  // and fetches these, so the "no scheme means bare ID" shortcut must not
+  // skip the private-target check.
+  assert.match(validateDownloadUrl('169.254.169.254/latest/meta-data/') || '', /private/);
+  assert.match(validateDownloadUrl('127.0.0.1:5183/api/queue') || '', /private/);
+  assert.match(validateDownloadUrl('//192.168.1.1/x') || '', /private/);
+  assert.match(validateDownloadUrl('[::1]/x') || '', /private/);
+  assert.match(validateDownloadUrl('localhost/x') || '', /private/);
+  // ...while real bare IDs, search phrases and public hosts still pass.
+  assert.equal(validateDownloadUrl('dQw4w9WgXcQ'), null);
+  assert.equal(validateDownloadUrl('some search term'), null);
+  assert.equal(validateDownloadUrl('example.com/video'), null);
+});
+
 test('validateDownloadUrl blocks IPv6 transition forms of private IPv4 targets', () => {
   const { validateDownloadUrl } = require('./security');
   // Node normalizes "[::ffff:127.0.0.1]" to hex ("::ffff:7f00:1"), so the
@@ -221,6 +237,7 @@ test('validateDownloadUrl honors the STOW_ALLOW_PRIVATE_IP_URLS opt-out', () => 
   try {
     assert.equal(validateDownloadUrl('http://127.0.0.1:8000/stream'), null);
     assert.equal(validateDownloadUrl('http://192.168.1.50/media/'), null);
+    assert.equal(validateDownloadUrl('127.0.0.1:5183/api/queue'), null);
   } finally {
     config.allowPrivateIpUrls = prev;
   }

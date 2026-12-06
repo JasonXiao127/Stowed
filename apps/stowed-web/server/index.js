@@ -224,6 +224,12 @@ function shutdown() {
   console.log('Shutting down Stow...');
   clearInterval(pollInterval);
   downloadManager.shutdown();
+  // Upgraded WebSocket sockets keep the HTTP server open, so server.close()
+  // would never complete and the process would be forced out by the 5s
+  // watchdog with exit code 1. Terminate them before closing.
+  for (const ws of wss.clients) {
+    try { ws.terminate(); } catch (_) {}
+  }
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(1), 5000).unref();
 }

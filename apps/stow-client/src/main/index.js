@@ -17,6 +17,20 @@ if (require('electron-squirrel-startup')) {
   app.quit();
 }
 
+// Only one instance may run: two copies would share queue-state.json and the
+// yt-dlp binary under userData, causing duplicate downloads, lost queue state
+// and concurrent binary replacement.
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -58,7 +72,7 @@ function createWindow() {
   });
 }
 
-app.whenReady().then(() => {
+if (gotSingleInstanceLock) app.whenReady().then(() => {
   downloadManager = new DownloadManager();
   setupDownloadHandlers(downloadManager);
   setupMetadataHandlers();
@@ -80,7 +94,6 @@ app.whenReady().then(() => {
     };
     setTimeout(doCheck, 30_000);
     setInterval(doCheck, 24 * 60 * 60 * 1000);
-    if (global.gc) global.gc();
   } catch (_) {}
 
   app.on('activate', () => {

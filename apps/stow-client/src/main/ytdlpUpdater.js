@@ -2,13 +2,22 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
-const { spawnSync } = require('child_process');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
 const { app } = require('electron');
 
 const { parseVersion, compareVersions } = require('@stowed/core');
 
-const NIGHTLY_LATEST_BASE = 'https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download';
-const NIGHTLY_API_LATEST = 'https://api.github.com/repos/yt-dlp/yt-dlp-nightly-builds/releases/latest';
+const execFileAsync = promisify(execFile);
+
+const NIGHTLY_REPO = 'https://github.com/yt-dlp/yt-dlp-nightly-builds';
+const NIGHTLY_LATEST_URL = `${NIGHTLY_REPO}/releases/latest`;
+const NIGHTLY_DOWNLOAD_BASE = `${NIGHTLY_REPO}/releases/download`;
+
+// Inactivity timeout for the binary download and a hard size cap (the
+// PyInstaller binaries are 20-90 MB; anything larger is not a yt-dlp build).
+const DOWNLOAD_TIMEOUT_MS = 60_000;
+const MAX_BINARY_BYTES = 200 * 1024 * 1024;
 
 function platformDir() {
   if (process.platform === 'win32') return 'win32';
@@ -38,13 +47,21 @@ function currentBinaryPath() {
   return path.join(getBundledBinDir(), `yt-dlp${ext}`);
 }
 
-function currentVersion() {
+/**
+ * Read the active yt-dlp version. Async on purpose: this runs from the
+ * Electron main process, and a synchronous spawn would freeze the UI while a
+ * slow/corrupt binary times out.
+ */
+async function currentVersion() {
   try {
     const bin = currentBinaryPath();
     if (!fs.existsSync(bin)) return '';
-    const r = spawnSync(bin, ['--version'], { encoding: 'utf8', timeout: 15000 });
-    const out = (r.stdout || '') + (r.stderr || '');
-    return parseVersion(out);
+    const { stdout, stderr } = await execFileAsync(bin, ['--version'], {
+      encoding: 'utf8',
+      timeout: 15000,
+      windowsHide: true,
+    });
+    return parseVersion((stdout || '') + (stderr || ''));
   } catch (_) {
     return '';
   }
@@ -53,7 +70,7 @@ function currentVersion() {
 function fetchTextWithRedirects(url, maxRedirects = 5) {
   return new Promise((resolve, reject) => {
     const get = (u, redirects) => {
-      https.get(u, { headers: { 'User-Agent': 'stow-ytdlp-updater' } }, (res) => {
+      const req = https.get(u, { headers: { 'User-Agent': 'stow-ytdlp-updater' } }, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           if (redirects > maxRedirects) {
             res.resume();
@@ -73,84 +90,141 @@ function fetchTextWithRedirects(url, maxRedirects = 5) {
         res.setEncoding('utf8');
         res.on('data', (c) => { d += c; });
         res.on('end', () => resolve(d));
-      }).on('error', reject);
+      });
+      req.setTimeout(30_000, () => req.destroy(new Error('Request timed out')));
+      req.on('error', reject);
     };
     get(url, 0);
   });
 }
 
-function fetchJson(url) {
-  return fetchTextWithRedirects(url).then((text) => JSON.parse(text));
-}
-
 function downloadFile(url, destPath) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let activeFile = null;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      try { if (activeFile) activeFile.destroy(); } catch (_) {}
+      try { fs.unlinkSync(destPath); } catch (_) {}
+      reject(err);
+    };
     const get = (u, redirects = 0) => {
-      const file = fs.createWriteStream(destPath);
-      file.on('error', reject);
-      https.get(u, { headers: { 'User-Agent': 'stow-ytdlp-updater' } }, (res) => {
+      if (redirects > 5) return fail(new Error('Too many redirects'));
+      let received = 0;
+      const req = https.get(u, { headers: { 'User-Agent': 'stow-ytdlp-updater' } }, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          if (redirects > 5) {
-            res.resume();
-            file.close();
-            return reject(new Error('Too many redirects'));
-          }
+          res.resume();
           const next = res.headers.location.startsWith('http')
             ? res.headers.location
             : new URL(res.headers.location, u).toString();
-          res.resume();
-          file.close();
           return get(next, redirects + 1);
         }
         if (res.statusCode !== 200) {
           res.resume();
-          file.close();
-          return reject(new Error(`HTTP ${res.statusCode} for ${url}`));
+          return fail(new Error(`HTTP ${res.statusCode} for ${url}`));
         }
+        const announced = Number(res.headers['content-length']);
+        if (Number.isFinite(announced) && announced > MAX_BINARY_BYTES) {
+          res.resume();
+          return fail(new Error(`Download too large (${announced} bytes)`));
+        }
+        const file = fs.createWriteStream(destPath);
+        activeFile = file;
+        file.on('error', fail);
+        res.on('data', (chunk) => {
+          received += chunk.length;
+          if (received > MAX_BINARY_BYTES) {
+            res.destroy();
+            file.destroy();
+            return fail(new Error('Download too large'));
+          }
+        });
+        res.on('error', fail);
         res.pipe(file);
-        file.on('finish', () => { file.close(); resolve(); });
-      }).on('error', (e) => {
-        try { file.close(); } catch (_) {}
-        reject(e);
+        file.on('finish', () => {
+          if (settled) return;
+          settled = true;
+          file.close(() => resolve());
+        });
       });
+      req.setTimeout(DOWNLOAD_TIMEOUT_MS, () => {
+        req.destroy(new Error('Download timed out'));
+      });
+      req.on('error', fail);
     };
     get(url);
   });
 }
 
-async function latestNightlyTag() {
-  const rel = await fetchJson(NIGHTLY_API_LATEST);
-  return { tag: rel.tag_name || '', publishedAt: rel.published_at || '' };
+/**
+ * Resolve the latest nightly tag from GitHub's `releases/latest` redirect.
+ * This avoids the unauthenticated API rate limit (60 req/h/IP), which would
+ * otherwise silently disable updates, and the large release JSON payload.
+ */
+function latestNightlyTag() {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      NIGHTLY_LATEST_URL,
+      { method: 'HEAD', headers: { 'User-Agent': 'stow-ytdlp-updater' } },
+      (res) => {
+        res.resume();
+        const location = res.headers.location;
+        if (res.statusCode >= 300 && res.statusCode < 400 && location) {
+          const tag = parseVersion(decodeURIComponent(new URL(location).pathname.split('/').pop() || ''));
+          if (tag) return resolve(tag);
+        }
+        reject(new Error(`Could not resolve the latest yt-dlp nightly (HTTP ${res.statusCode})`));
+      }
+    );
+    req.on('error', reject);
+    req.setTimeout(15000, () => req.destroy(new Error('Timed out resolving the latest yt-dlp nightly')));
+    req.end();
+  });
 }
 
 async function checkForUpdate() {
-  const current = currentVersion();
+  const current = await currentVersion();
   let latest = '';
   try {
-    const info = await latestNightlyTag();
-    latest = info.tag || '';
+    latest = await latestNightlyTag();
   } catch (e) {
     return { current, latest: '', updateAvailable: false, error: e.message };
   }
-  const cmp = latest && current ? compareVersions(current, latest) : 0;
-  return { current, latest, updateAvailable: Boolean(latest && current && cmp < 0) };
+  // An empty current version means the binary is missing or unrunnable (e.g.
+  // a corrupt previous update): treat that as "needs an update" instead of
+  // permanently disabling updates because there is nothing to compare.
+  const updateAvailable = Boolean(latest) && (!current || compareVersions(current, latest) < 0);
+  return { current, latest, updateAvailable };
 }
+
+let activeUpdate = null;
 
 /**
  * Download the latest nightly to the user bin dir (atomic + SHA verified).
- * Keeps a `.prev` backup copy for manual recovery. Only call when no download
- * is running.
+ * Keeps a `.prev` backup copy and restores it if the new binary does not run.
+ * Only one update runs at a time; concurrent callers share the same promise.
  */
-async function performUpdate(onProgress) {
+function performUpdate(onProgress) {
+  if (!activeUpdate) {
+    activeUpdate = doPerformUpdate(onProgress).finally(() => { activeUpdate = null; });
+  }
+  return activeUpdate;
+}
+
+async function doPerformUpdate(onProgress) {
   const dir = getUserBinDir();
   fs.mkdirSync(dir, { recursive: true });
   const asset = assetName();
-  const url = `${NIGHTLY_LATEST_BASE}/${asset}`;
+  const tag = await latestNightlyTag();
+  if (!tag) throw new Error('Could not resolve the latest yt-dlp nightly');
+  const downloadBase = `${NIGHTLY_DOWNLOAD_BASE}/${tag}`;
+  const url = `${downloadBase}/${asset}`;
   const dest = path.join(dir, process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
   const tmp = `${dest}.download-${process.pid}`;
-  const sumsUrl = `${NIGHTLY_LATEST_BASE}/SHA2-256SUMS`;
+  const sumsUrl = `${downloadBase}/SHA2-256SUMS`;
 
-  onProgress?.({ stage: 'downloading' });
+  onProgress?.({ stage: 'downloading', tag });
   await downloadFile(url, tmp);
 
   // SHA256 verification against the release sums file (follows 302s).
@@ -205,9 +279,25 @@ async function performUpdate(onProgress) {
       throw e;
     }
   } else {
-    fs.renameSync(tmp, dest);
+    try {
+      fs.renameSync(tmp, dest);
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+      throw e;
+    }
   }
-  const version = currentVersion();
+
+  // Verify the new binary actually runs and reports the version we installed.
+  // Without this a broken update would leave the app with a yt-dlp that fails
+  // every download (and, because the user copy merely exists, no fallback).
+  const version = await currentVersion();
+  if (!version || version !== tag) {
+    try {
+      if (fs.existsSync(`${dest}.prev`)) fs.copyFileSync(`${dest}.prev`, dest);
+      else fs.unlinkSync(dest);
+    } catch (_) {}
+    throw new Error(`yt-dlp update failed verification (expected ${tag}, got ${version || 'unrunnable binary'})`);
+  }
   onProgress?.({ stage: 'done', version });
   return { version, path: dest };
 }

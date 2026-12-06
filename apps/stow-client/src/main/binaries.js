@@ -29,7 +29,12 @@ function getBinDir() {
   try {
     const userDir = path.join(app.getPath('userData'), 'bin', platform);
     const ext = process.platform === 'win32' ? '.exe' : '';
-    if (fs.existsSync(path.join(userDir, `yt-dlp${ext}`))) return userDir;
+    const userBinary = path.join(userDir, `yt-dlp${ext}`);
+    // The real binaries are tens of MB. A tiny/empty file is a failed or
+    // interrupted update: prefer the bundled copy instead of bricking downloads.
+    if (fs.existsSync(userBinary) && fs.statSync(userBinary).size > 1024 * 1024) {
+      return userDir;
+    }
   } catch (_) {}
   return getBundledBinDir();
 }
