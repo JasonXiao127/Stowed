@@ -1,12 +1,19 @@
+// Usage:
+//   node scripts/download-binaries.js            install any missing binaries
+//   node scripts/download-binaries.js --update   refresh yt-dlp only to the latest nightly
+//   node scripts/download-binaries.js --force    re-download every binary
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
+const { parseVersion, compareVersions } = require('@stowed/core');
 
 const PLATFORM = process.platform;
 const ARCH = process.arch === 'arm64' ? 'arm64' : 'x64';
 const BIN_DIR = path.join(__dirname, '..', 'bin', PLATFORM === 'win32' ? 'win32' : PLATFORM === 'darwin' ? 'darwin' : 'linux');
+const NIGHTLY_LATEST_URL = 'https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest';
 const FORCE = process.argv.includes('--force') || process.env.FORCE === '1';
+const UPDATE = process.argv.includes('--update') || process.env.UPDATE === '1';
 
 function denoAsset() {
   if (PLATFORM === 'win32') {
@@ -180,6 +187,39 @@ function fetchText(url, redirects = 0) {
   });
 }
 
+function localYtDlpVersion(binPath) {
+  try {
+    const out = execFileSync(binPath, ['--version'], { encoding: 'utf8', timeout: 15000 });
+    return parseVersion(out);
+  } catch (_) {
+    return '';
+  }
+}
+
+/**
+ * Resolve the latest nightly tag from GitHub's `releases/latest` redirect.
+ * This avoids the unauthenticated API rate limit and the large release JSON.
+ */
+function latestNightlyTag() {
+  return new Promise((resolve, reject) => {
+    const req = https.request(NIGHTLY_LATEST_URL, {
+      method: 'HEAD',
+      headers: { 'User-Agent': 'stow-binaries' },
+    }, (res) => {
+      res.resume();
+      const location = res.headers.location;
+      if (res.statusCode >= 300 && res.statusCode < 400 && location) {
+        const tag = parseVersion(decodeURIComponent(new URL(location).pathname.split('/').pop() || ''));
+        if (tag) return resolve(tag);
+      }
+      reject(new Error(`Could not resolve the latest yt-dlp nightly (HTTP ${res.statusCode})`));
+    });
+    req.on('error', reject);
+    req.setTimeout(15000, () => req.destroy(new Error('Timed out resolving the latest yt-dlp nightly')));
+    req.end();
+  });
+}
+
 async function verifyYtDlpChecksum(filePath, assetName) {
   try {
     const sums = await fetchText(BINARIES['yt-dlp-sha']);
@@ -225,6 +265,7 @@ function extractZip(archivePath, extractDir) {
 async function downloadBinaries() {
   console.log(`Platform: ${PLATFORM}`);
   console.log(`Binary directory: ${BIN_DIR}`);
+  console.log(`Mode: ${FORCE ? 'force reinstall' : UPDATE ? 'update yt-dlp (fill missing binaries)' : 'install missing binaries'}`);
 
   if (!fs.existsSync(BIN_DIR)) {
     fs.mkdirSync(BIN_DIR, { recursive: true });
@@ -241,18 +282,42 @@ async function downloadBinaries() {
   const ytDlpPath = path.join(BIN_DIR, `yt-dlp${ytDlpExt}`);
   const ytDlpAsset = PLATFORM === 'win32' ? 'yt-dlp.exe' : PLATFORM === 'darwin' ? 'yt-dlp_macos' : 'yt-dlp_linux';
 
-  if (!fs.existsSync(ytDlpPath) || FORCE) {
+  const ytDlpExists = fs.existsSync(ytDlpPath);
+  let shouldDownload = FORCE || !ytDlpExists;
+
+  if (ytDlpExists && UPDATE && !FORCE) {
+    const current = localYtDlpVersion(ytDlpPath);
+    try {
+      const latest = await latestNightlyTag();
+      if (current && compareVersions(current, latest) >= 0) {
+        console.log(`yt-dlp ${current} is current (latest nightly ${latest}).`);
+      } else {
+        console.log(`Updating yt-dlp${current ? ` ${current}` : ''} -> ${latest}...`);
+        shouldDownload = true;
+      }
+    } catch (err) {
+      console.warn(`Could not check the latest yt-dlp nightly: ${err.message}`);
+      console.warn('Leaving the existing yt-dlp unchanged.');
+    }
+  }
+
+  if (shouldDownload) {
     const tmpPath = `${ytDlpPath}.download`;
     try { fs.unlinkSync(tmpPath); } catch (_) {}
-    await downloadFile(ytDlpUrl, tmpPath);
-    await verifyYtDlpChecksum(tmpPath, ytDlpAsset);
-    fs.renameSync(tmpPath, ytDlpPath);
-    if (PLATFORM !== 'win32') {
-      fs.chmodSync(ytDlpPath, 0o755);
+    try {
+      await downloadFile(ytDlpUrl, tmpPath);
+      await verifyYtDlpChecksum(tmpPath, ytDlpAsset);
+      if (PLATFORM !== 'win32') fs.chmodSync(tmpPath, 0o755);
+      fs.renameSync(tmpPath, ytDlpPath);
+      if (PLATFORM !== 'win32') fs.chmodSync(ytDlpPath, 0o755);
+      const version = localYtDlpVersion(ytDlpPath);
+      console.log(`yt-dlp${version ? ` ${version}` : ''} downloaded to ${ytDlpPath}`);
+    } catch (err) {
+      try { fs.unlinkSync(tmpPath); } catch (_) {}
+      throw err;
     }
-    console.log(`yt-dlp downloaded to ${ytDlpPath}`);
-  } else {
-    console.log('yt-dlp already exists, skipping (use --force to update).');
+  } else if (!UPDATE) {
+    console.log('yt-dlp already exists, skipping (use --update to check, or --force to reinstall).');
   }
 
   // Download Deno (JS runtime for yt-dlp's YouTube challenge solver).
@@ -333,7 +398,7 @@ async function downloadBinaries() {
     console.log('FFmpeg already exists, skipping.');
   }
 
-  console.log('All binaries downloaded successfully!');
+  console.log('All binaries are ready.');
 }
 
 downloadBinaries().catch((err) => {

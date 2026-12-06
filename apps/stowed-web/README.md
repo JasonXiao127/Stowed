@@ -114,6 +114,16 @@ CPU architecture. Rebuild with `--no-cache` to fetch a newer nightly:
 docker compose -f docker-compose.yml -f docker-compose.build.yml build --no-cache stowed-web
 ```
 
+The published `:latest` image is refreshed weekly by the `yt-dlp refresh` GitHub
+Action (`.github/workflows/ytdlp-refresh.yml`). It rebuilds the latest
+`stowed-web-v*` release with the latest nightly, smoke-tests it, and pushes:
+
+- `:ytdlp-<nightly-tag>` — immutable image for pinning or rollback
+- `:latest` — moved only after the smoke test passes
+
+Trigger it manually from the Actions tab when YouTube breaks before the weekly
+run. Running containers are not changed until you run `docker compose pull`.
+
 To publish your own image to GitHub Container Registry
 (`ghcr.io/jasonxiao127/stowed`), build it directly from the repo root:
 
@@ -189,6 +199,8 @@ Run from the repo root (this app lives at `apps/stowed-web` in the Stowed monore
 
 ```bash
 npm install
+npm run setup-binaries:web    # download yt-dlp + ffmpeg + deno for local runs
+npm run update:binaries:web   # refresh yt-dlp only (latest nightly)
 npm run build:web     # build the renderer into apps/stowed-web/dist/
 npm test              # run the unit tests (node --test: queue, security, MusicBrainz, trim)
 npm run start:web     # serve UI + API at http://localhost:5183

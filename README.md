@@ -39,8 +39,14 @@ Container Registry `ghcr.io/jasonxiao127/stowed`): see [`apps/stowed-web/README.
 ```bash
 npm install
 npm run setup-binaries:client   # download yt-dlp + ffmpeg into apps/stow-client/bin/
+npm run update:binaries:client  # refresh yt-dlp only (latest nightly)
 npm run dev:client              # or: npm run make:client
 ```
+
+The installed desktop app updates its own yt-dlp on launch and every 24h;
+`update:binaries:client` is for the local dev checkout. Use
+`npm run update:binaries:web` for a local web build. The published Docker image
+is refreshed weekly by the `yt-dlp refresh` workflow.
 
 ## Development
 

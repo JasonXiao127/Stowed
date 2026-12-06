@@ -21,6 +21,8 @@
     "test:web": "npm run test --workspace stowed-web",
     "setup-binaries:web": "npm run setup-binaries --workspace stowed-web",
     "setup-binaries:client": "npm run setup-binaries --workspace stow-client",
+    "update:binaries:web": "npm run setup-binaries --workspace stowed-web -- --update",
+    "update:binaries:client": "npm run setup-binaries --workspace stow-client -- --update",
     "test": "npm run test:web && node packages/core/src/ytdlp.test.js"
   },
   "keywords": [],
