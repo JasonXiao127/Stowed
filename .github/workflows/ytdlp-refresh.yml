@@ -136,7 +136,7 @@ jobs:
             "import yt_dlp, curl_cffi; print('yt-dlp', yt_dlp.version.__version__, '| curl_cffi', getattr(curl_cffi, '__version__', 'unknown'))"
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
