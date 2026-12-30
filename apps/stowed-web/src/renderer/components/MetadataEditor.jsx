@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
-import { XIcon } from '@stowed/shared-ui';
+import { XIcon, MusicIcon } from '@stowed/shared-ui';
 import api from '../api';
 
 const WaveformTrim = lazy(() => import('./WaveformTrim'));
@@ -12,6 +12,18 @@ const EMPTY_TAGS = {
   genre: '',
   year: '',
 };
+
+function fmtChapterTime(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n < 0) return `0:00`;
+  const m = Math.floor(n / 60);
+  const s = Math.floor(n % 60);
+  if (m >= 60) {
+    const h = Math.floor(m / 60);
+    return `${h}:${String(m % 60).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
 
 export default function MetadataEditor({ filePath, onClose, showToast }) {
   const [tags, setTags] = useState(EMPTY_TAGS);
@@ -307,229 +319,266 @@ export default function MetadataEditor({ filePath, onClose, showToast }) {
         ) : (
           <div className="metadata-panel">
             <div className="metadata-tabs segmented" role="tablist" aria-label="Metadata sections">
-              {['details', 'artwork', 'trim', 'chapters'].map((t) => (
+              {['details', 'trim', 'chapters'].map((t) => (
                 <button
                   key={t}
+                  type="button"
                   role="tab"
                   aria-selected={activeTab === t}
                   className={activeTab === t ? 'active' : ''}
                   onClick={() => setActiveTab(t)}
                 >
-                  {t === 'details' ? 'Details' : t === 'artwork' ? 'Artwork' : t === 'trim' ? 'Trim' : `Chapters${chapters.length ? ` (${chapters.length})` : ''}`}
+                  {t === 'details' ? 'Details' : t === 'trim' ? 'Trim' : `Chapters${chapters.length ? ` (${chapters.length})` : ''}`}
                 </button>
               ))}
             </div>
-            <div className="metadata-content">
-              {activeTab === 'artwork' && (
-              <div className="cover-card">
-                <div className="cover-thumb">
-                  {coverArtUrl ? (
-                    <img
-                      className="thumbnail-image"
-                      src={coverArtUrl}
-                      alt="Cover Art"
-                      onError={() => setCoverArtUrl(null)}
-                    />
-                  ) : (
-                    <div className="thumbnail-placeholder">No Cover Art</div>
-                  )}
-                </div>
-                <div className="cover-side">
-                  {mbPreviewId && coverArtUrl ? (
-                    <div className="form-hint form-hint-left">
-                      Preview from MusicBrainz — not saved yet. Use Save cover to keep it.
-                    </div>
-                  ) : !coverSupported ? (
-                    <div className="form-hint form-hint-left">
-                      This file format cannot store cover art — tags still save.
-                    </div>
-                  ) : (
-                    <div className="form-hint form-hint-left">
-                      JPG, PNG, WebP, BMP or GIF, up to 10 MB.
-                    </div>
-                  )}
-                  <button
-                    className="btn btn-secondary btn-small"
-                    onClick={triggerThumbnailPicker}
-                    disabled={isSaving || isLoading || !coverSupported}
-                    title={coverSupported ? 'Choose a cover image' : 'Cover art cannot be embedded in this file format'}
-                  >
-                    Change Cover Art
-                  </button>
-                </div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/bmp,image/gif"
-                  className="hidden-input"
-                  onChange={handleThumbnailChange}
-                />
-              </div>
-              )}
-
+            <div className="metadata-content" role="tabpanel">
               {activeTab === 'details' && (
-              <>
-              {/* Details */}
-              <h3 className="section-title">Details</h3>
-              <div className="metadata-form">
-                <div className="form-group full">
-                  <label className="form-label" htmlFor="meta-title">Title</label>
-                  <input
-                    id="meta-title"
-                    className="form-input"
-                    type="text"
-                    value={tags.title}
-                    onChange={handleChange('title')}
-                    placeholder="Song title"
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label" htmlFor="meta-artist">Artist</label>
-                  <input
-                    id="meta-artist"
-                    className="form-input"
-                    type="text"
-                    value={tags.artist}
-                    onChange={handleChange('artist')}
-                    placeholder="Artist name"
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label" htmlFor="meta-album">Album</label>
-                  <input
-                    id="meta-album"
-                    className="form-input"
-                    type="text"
-                    value={tags.album}
-                    onChange={handleChange('album')}
-                    placeholder="Album name"
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label" htmlFor="meta-track">Track</label>
-                  <input
-                    id="meta-track"
-                    className="form-input"
-                    type="text"
-                    value={tags.track}
-                    onChange={handleChange('track')}
-                    placeholder="Track number"
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label" htmlFor="meta-genre">Genre</label>
-                  <input
-                    id="meta-genre"
-                    className="form-input"
-                    type="text"
-                    value={tags.genre}
-                    onChange={handleChange('genre')}
-                    placeholder="Genre"
-                  />
-                </div>
-
-                <div className="form-group full">
-                  <label className="form-label" htmlFor="meta-year">Year</label>
-                  <input
-                    id="meta-year"
-                    className="form-input"
-                    type="text"
-                    value={tags.year}
-                    onChange={handleChange('year')}
-                    placeholder="Year"
-                  />
-                </div>
-
-                <div className="form-actions mb-lookup-row">
-                  <button
-                    className="btn btn-secondary btn-small"
-                    onClick={handleMbLookup}
-                    disabled={isSaving || isLoading || mbLoading}
-                  >
-                    {mbLoading ? 'Searching...' : 'Search MusicBrainz'}
-                  </button>
-                  <span className="form-hint form-hint-left">
-                    Optional — auto-fill title, artist, album and year, or type them yourself.
-                  </span>
-                </div>
-
-                {mbResults.length > 0 && (
-                  <>
-                    <h3 className="section-title">MusicBrainz matches</h3>
-                    <ul className="mb-results">
-                      {mbResults.map((r, idx) => (
-                        <li
-                          key={r.recordingId || r.releaseId || `${r.title}-${r.artist}-${idx}`}
-                          className="mb-result"
+                <div className="metadata-details-layout">
+                  <aside className="metadata-cover-panel" aria-label="Cover art">
+                    <div className="cover-card">
+                      <div className="cover-thumb">
+                        {coverArtUrl ? (
+                          <img
+                            className="thumbnail-image"
+                            src={coverArtUrl}
+                            alt="Cover Art"
+                            onError={() => setCoverArtUrl(null)}
+                          />
+                        ) : (
+                          <div className="thumbnail-placeholder">No Cover Art</div>
+                        )}
+                      </div>
+                      <div className="cover-side">
+                        {mbPreviewId && coverArtUrl ? (
+                          <div className="form-hint form-hint-left cover-hint">
+                            Preview from MusicBrainz — not saved yet. Use Save cover to keep it.
+                          </div>
+                        ) : !coverSupported ? (
+                          <div className="form-hint form-hint-left cover-hint">
+                            This file format cannot store cover art — tags still save.
+                          </div>
+                        ) : (
+                          <div className="form-hint form-hint-left cover-hint">
+                            JPG, PNG, WebP, BMP or GIF, up to 10 MB.
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-small"
+                          onClick={triggerThumbnailPicker}
+                          disabled={isSaving || isLoading || !coverSupported}
+                          title={coverSupported ? 'Choose a cover image' : 'Cover art cannot be embedded in this file format'}
                         >
-                          <span className="fb-name">
-                            {r.title} — {r.artist}
-                            {r.album ? ` [${r.album}${r.year ? ` (${r.year})` : ''}]` : ''}
-                          </span>
-                          {typeof r.score === 'number' && (
-                            <span className="mb-result-score" title="MusicBrainz match score" aria-label={`Match score ${r.score}`}>{r.score}</span>
-                          )}
-                          <span className="mb-result-actions">
-                            <button
-                              className="btn btn-secondary btn-small"
-                              onClick={() => handleMbPick(r)}
-                              title={`Fill tags from ${r.title} — ${r.artist}`}
-                              disabled={isSaving || isLoading}
-                            >
-                              Apply
-                            </button>
-                            {r.releaseId && (
-                              <button
-                                className="btn btn-secondary btn-small"
-                                onClick={() => handleMbUseCover(r)}
-                                title={`Save cover art from ${r.album || r.title}`}
-                                disabled={isSaving || isLoading}
-                              >
-                                Save cover
-                              </button>
-                            )}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
+                          Change Cover Art
+                        </button>
+                      </div>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/bmp,image/gif"
+                        className="hidden-input"
+                        onChange={handleThumbnailChange}
+                      />
+                    </div>
+                    {coverArt && !coverArtUrl && (
+                      <div className="form-hint form-hint-left cover-hint">Cover art could not be displayed.</div>
+                    )}
+                  </aside>
 
-              </div>
-              </>
-              )}
+                  <div className="metadata-fields-panel">
+                    <h3 className="section-title">Details</h3>
+                    <div className="metadata-form">
+                      <div className="form-group full">
+                        <label className="form-label" htmlFor="meta-title">Title</label>
+                        <input
+                          id="meta-title"
+                          className="form-input"
+                          type="text"
+                          value={tags.title}
+                          onChange={handleChange('title')}
+                          placeholder="Song title"
+                        />
+                      </div>
 
-              {activeTab === 'trim' && (
-              <>
-              {/* Trim re-encodes to Opus in place, so the UI is gated to
-                  Opus/Ogg even though the API accepts any audio file. */}
-              {filePath && !isLoading && !loadError && isOpusFile && (
-                <Suspense fallback={<div className="waveform-loading">Loading trim editor...</div>}>
-                  <WaveformTrim
-                    key={`${filePath}#${trimCount}`}
-                    filePath={filePath}
-                    onTrimmed={() => { setTrimCount((c) => c + 1); loadMetadata(filePath); }}
-                    showToast={showToast}
-                  />
-                </Suspense>
-              )}
-              {filePath && !isLoading && !loadError && !isOpusFile && (
-                <div className="waveform-section">
-                  <h3 className="section-title">Trim audio</h3>
-                  <div className="waveform-fallback">
-                    Trim is available for Opus/Ogg files. This file format is not supported for trimming.
+                      <div className="form-group">
+                        <label className="form-label" htmlFor="meta-artist">Artist</label>
+                        <input
+                          id="meta-artist"
+                          className="form-input"
+                          type="text"
+                          value={tags.artist}
+                          onChange={handleChange('artist')}
+                          placeholder="Artist name"
+                        />
+                      </div>
+
+                      <div className="form-group">
+                        <label className="form-label" htmlFor="meta-album">Album</label>
+                        <input
+                          id="meta-album"
+                          className="form-input"
+                          type="text"
+                          value={tags.album}
+                          onChange={handleChange('album')}
+                          placeholder="Album name"
+                        />
+                      </div>
+
+                      <div className="form-group">
+                        <label className="form-label" htmlFor="meta-track">Track</label>
+                        <input
+                          id="meta-track"
+                          className="form-input"
+                          type="text"
+                          value={tags.track}
+                          onChange={handleChange('track')}
+                          placeholder="Track number"
+                        />
+                      </div>
+
+                      <div className="form-group">
+                        <label className="form-label" htmlFor="meta-genre">Genre</label>
+                        <input
+                          id="meta-genre"
+                          className="form-input"
+                          type="text"
+                          value={tags.genre}
+                          onChange={handleChange('genre')}
+                          placeholder="Genre"
+                        />
+                      </div>
+
+                      <div className="form-group">
+                        <label className="form-label" htmlFor="meta-year">Year</label>
+                        <input
+                          id="meta-year"
+                          className="form-input"
+                          type="text"
+                          value={tags.year}
+                          onChange={handleChange('year')}
+                          placeholder="Year"
+                        />
+                      </div>
+
+                      <div className="form-actions mb-lookup-row">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-small"
+                          onClick={handleMbLookup}
+                          disabled={isSaving || isLoading || mbLoading}
+                        >
+                          {mbLoading ? 'Searching...' : 'Search MusicBrainz'}
+                        </button>
+                        <span className="form-hint form-hint-left">
+                          Optional — auto-fill title, artist, album and year, or type them yourself.
+                        </span>
+                      </div>
+
+                      {mbResults.length > 0 && (
+                        <>
+                          <h3 className="section-title mb-results-title">MusicBrainz matches</h3>
+                          <ul className="mb-results">
+                            {mbResults.map((r, idx) => {
+                              const selected = Boolean(r.releaseId && mbPreviewId === r.releaseId);
+                              return (
+                                <li
+                                  key={r.recordingId || r.releaseId || `${r.title}-${r.artist}-${idx}`}
+                                  className={`mb-result${selected ? ' is-selected' : ''}`}
+                                >
+                                  <button
+                                    type="button"
+                                    className="mb-result-main"
+                                    onClick={() => handleMbPick(r)}
+                                    title={`Fill tags from ${r.title} — ${r.artist}`}
+                                    disabled={isSaving || isLoading}
+                                    aria-label={`Apply ${r.title} by ${r.artist}`}
+                                  >
+                                    {r.releaseId ? (
+                                      <img
+                                        className="mb-result-cover"
+                                        src={api.mbCoverUrl(r.releaseId)}
+                                        alt=""
+                                        loading="lazy"
+                                        onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                      />
+                                    ) : (
+                                      <span className="mb-result-cover mb-result-cover-fallback" aria-hidden="true">
+                                        <MusicIcon size={16} />
+                                      </span>
+                                    )}
+                                    <span className="mb-result-body">
+                                      <span className="mb-result-title">
+                                        {r.title} — {r.artist}
+                                      </span>
+                                      <span className="mb-result-sub">
+                                        {r.album ? `${r.album}${r.year ? ` (${r.year})` : ''}` : r.year || 'Unknown release'}
+                                      </span>
+                                    </span>
+                                    {typeof r.score === 'number' && (
+                                      <span className="mb-result-score" title="MusicBrainz match score" aria-label={`Match score ${r.score}`}>{r.score}</span>
+                                    )}
+                                  </button>
+                                  <span className="mb-result-actions">
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-small"
+                                      onClick={() => handleMbPick(r)}
+                                      title={`Fill tags from ${r.title} — ${r.artist}`}
+                                      disabled={isSaving || isLoading}
+                                    >
+                                      Apply
+                                    </button>
+                                    {r.releaseId && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-small"
+                                        onClick={() => handleMbUseCover(r)}
+                                        title={`Save cover art from ${r.album || r.title}`}
+                                        disabled={isSaving || isLoading}
+                                      >
+                                        Save cover
+                                      </button>
+                                    )}
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
-              </>
+
+              {activeTab === 'trim' && (
+                <>
+                  {/* Trim re-encodes to Opus in place, so the UI is gated to
+                      Opus/Ogg even though the API accepts any audio file. */}
+                  {filePath && !isLoading && !loadError && isOpusFile && (
+                    <Suspense fallback={<div className="waveform-loading">Loading trim editor...</div>}>
+                      <WaveformTrim
+                        key={`${filePath}#${trimCount}`}
+                        filePath={filePath}
+                        onTrimmed={() => { setTrimCount((c) => c + 1); loadMetadata(filePath); }}
+                        showToast={showToast}
+                      />
+                    </Suspense>
+                  )}
+                  {filePath && !isLoading && !loadError && !isOpusFile && (
+                    <div className="waveform-section waveform-card">
+                      <h3 className="section-title">Trim audio</h3>
+                      <div className="waveform-fallback">
+                        Trim is available for Opus/Ogg files. This file format is not supported for trimming.
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
 
               {activeTab === 'chapters' && (
-                <div className="waveform-section">
+                <div className="chapters-section waveform-card">
                   <h3 className="section-title">Chapters</h3>
                   {chapters.length === 0 ? (
                     <div className="waveform-fallback">
@@ -538,9 +587,12 @@ export default function MetadataEditor({ filePath, onClose, showToast }) {
                   ) : (
                     <ul className="chapter-list">
                       {chapters.map((c, i) => (
-                        <li key={i}>
-                          <span className="chapter-time">{Number(c.start).toFixed(1)}s</span>
-                          <span>{c.title || `Chapter ${i + 1}`}</span>
+                        <li key={i} className="chapter-item">
+                          <span className="chapter-index" aria-hidden="true">{i + 1}</span>
+                          <span className="chapter-time" title={`${Number(c.start).toFixed(1)}s`}>
+                            {fmtChapterTime(c.start)}
+                          </span>
+                          <span className="chapter-title">{c.title || `Chapter ${i + 1}`}</span>
                         </li>
                       ))}
                     </ul>
@@ -553,21 +605,33 @@ export default function MetadataEditor({ filePath, onClose, showToast }) {
       </div>
 
       {filePath && !isLoading && !loadError && (
-        <div className="modal-footer">
-          <button
-            className="btn btn-secondary"
-            onClick={requestClose}
-            disabled={isSaving}
-          >
-            Close
-          </button>
-          <button
-            className="btn btn-primary"
-            onClick={handleSave}
-            disabled={isSaving || isLoading || !isDirty}
-          >
-            {isSaving ? 'Saving…' : 'Save changes'}
-          </button>
+        <div className="modal-footer metadata-footer">
+          <div className="metadata-footer-status">
+            {isDirty ? (
+              <span className="unsaved-pill" role="status">
+                <span className="unsaved-dot" aria-hidden="true" />
+                Unsaved changes
+              </span>
+            ) : null}
+          </div>
+          <div className="metadata-footer-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={requestClose}
+              disabled={isSaving}
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleSave}
+              disabled={isSaving || isLoading || !isDirty}
+            >
+              {isSaving ? 'Saving…' : 'Save changes'}
+            </button>
+          </div>
         </div>
       )}
     </>

@@ -1,5 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { useTheme, UrlInput, QueuePanel, SunIcon, MoonIcon, XIcon, FolderIcon } from '@stowed/shared-ui';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import {
+  useTheme,
+  UrlInput,
+  QueuePanel,
+  SunIcon,
+  MoonIcon,
+  XIcon,
+  FolderOpenIcon,
+  NoteIcon,
+} from '@stowed/shared-ui';
 import MetadataEditor from './components/MetadataEditor';
 
 export default function App() {
@@ -9,14 +18,25 @@ export default function App() {
   const [showMetadata, setShowMetadata] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [clearing, setClearing] = useState(false);
-  const [toast, setToast] = useState(null);
+  const [toasts, setToasts] = useState([]);
+  const composerInputRef = useRef(null);
+  const toastIdRef = useRef(0);
 
-  const dismissToast = useCallback(() => setToast(null), []);
+  const dismissToast = useCallback((id) => {
+    setToasts((prev) => prev.filter((toast) => toast.id !== id));
+  }, []);
 
   const showToast = useCallback((message, type = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
+    const id = ++toastIdRef.current;
+    setToasts((prev) => [...prev, { id, message, type }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((toast) => toast.id !== id));
+    }, 3200);
   }, []);
+
+  const handlePasteError = useCallback((message) => {
+    showToast(message, 'warning');
+  }, [showToast]);
 
   useEffect(() => {
     if (window.electronAPI) {
@@ -66,6 +86,36 @@ export default function App() {
       cleanupAllDone();
     };
   }, [showToast]);
+
+  useEffect(() => {
+    const isTypingTarget = (target) => {
+      if (!target || typeof target !== 'object') return false;
+      if (target.isContentEditable) return true;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && showClearConfirm && !clearing) {
+        setShowClearConfirm(false);
+        return;
+      }
+
+      if (showMetadata || showClearConfirm) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === 'k') {
+        if (isTypingTarget(e.target)) return;
+        e.preventDefault();
+        const input = composerInputRef.current;
+        if (input && typeof input.focus === 'function') {
+          input.focus();
+          if (typeof input.select === 'function') input.select();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showClearConfirm, clearing, showMetadata]);
 
   const handleStartDownloads = async (urls) => {
     try {
@@ -132,6 +182,35 @@ export default function App() {
     }
   };
 
+  const handleRetryAll = useCallback(async (failedIds) => {
+    const api = window.electronAPI;
+    if (!api || typeof api.retryJob !== 'function') return;
+
+    const ids = Array.isArray(failedIds)
+      ? failedIds
+      : queue.filter((job) => job.status === 'Failed').map((job) => job.id);
+    if (ids.length === 0) return;
+
+    let failureCount = 0;
+    let lastError = null;
+    for (const jobId of ids) {
+      try {
+        await api.retryJob(jobId);
+      } catch (err) {
+        failureCount += 1;
+        lastError = err;
+      }
+    }
+
+    if (failureCount > 0) {
+      const detail = lastError && lastError.message ? `: ${lastError.message}` : '';
+      showToast(
+        `Failed to retry ${failureCount} download${failureCount === 1 ? '' : 's'}${detail}`,
+        'error'
+      );
+    }
+  }, [queue, showToast]);
+
   const handleRemoveJob = async (jobId) => {
     try {
       if (window.electronAPI.removeJob) {
@@ -178,33 +257,75 @@ export default function App() {
 
   return (
     <div className="app-container">
-      <div className={`center-section${hasQueue ? ' has-queue' : ''}`}>
-        {!hasQueue && (
-          <>
-            <div className="center-title">Download audio from YouTube</div>
-            <p className="hero-sub">Paste a link. Get a tagged Opus file.</p>
-          </>
-        )}
-        <UrlInput onStartDownloads={handleStartDownloads} />
-      </div>
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <NoteIcon size={16} />
+          </span>
+          <span className="brand-name">Stow</span>
+        </div>
+        <div className="topbar-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-small topbar-open-btn"
+            onClick={handleOpenFile}
+            aria-label="Open file"
+          >
+            <FolderOpenIcon size={15} />
+            <span className="topbar-open-label">Open file</span>
+          </button>
+          <button
+            type="button"
+            className="icon-btn topbar-theme-btn"
+            onClick={toggleTheme}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          >
+            {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
+          </button>
+        </div>
+      </header>
 
-      <div className="queue-section">
-        <QueuePanel
-          queue={queue}
-          onCancelAll={handleCancelAll}
-          onCancelJob={handleCancelJob}
-          onRetryJob={handleRetryJob}
-          onRemoveJob={handleRemoveJob}
-          onEditFile={handleEditDownloadedFile}
-          onShowInFolder={handleShowInFolder}
-          thumbUrlFor={(job) => job?.thumbnailUrl || ''}
-        />
-      </div>
+      <main className="main">
+        <div className={`center-section${hasQueue ? ' has-queue' : ''}`}>
+          {!hasQueue && (
+            <div className="hero">
+              <h1 className="hero-title">Download audio from YouTube</h1>
+              <p className="hero-sub">Paste a link. Get a tagged Opus file.</p>
+            </div>
+          )}
+          <UrlInput
+            inputRef={composerInputRef}
+            onStartDownloads={handleStartDownloads}
+            onPasteError={handlePasteError}
+          />
+        </div>
+
+        {hasQueue && (
+          <div className="queue-section">
+            <QueuePanel
+              queue={queue}
+              compact
+              onCancelAll={handleCancelAll}
+              onCancelJob={handleCancelJob}
+              onRetryJob={handleRetryJob}
+              onRetryAll={handleRetryAll}
+              onRemoveJob={handleRemoveJob}
+              onEditFile={handleEditDownloadedFile}
+              onShowInFolder={handleShowInFolder}
+              thumbUrlFor={(job) => job?.thumbnailUrl || ''}
+            />
+          </div>
+        )}
+      </main>
 
       {showClearConfirm && (
-        <div className="modal-overlay" onClick={(e) => {
-          if (e.target === e.currentTarget) setShowClearConfirm(false);
-        }}>
+        <div
+          className="modal-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !clearing) setShowClearConfirm(false);
+          }}
+        >
           <div className="modal-dialog modal-dialog-narrow" role="dialog" aria-modal="true" aria-label="Clear downloads">
             <div className="confirm-dialog">
               <h3 className="confirm-title">
@@ -218,6 +339,7 @@ export default function App() {
               <div className="confirm-actions">
                 <div className="confirm-row">
                   <button
+                    type="button"
                     className="btn btn-ghost btn-block"
                     onClick={() => setShowClearConfirm(false)}
                     disabled={clearing}
@@ -225,6 +347,7 @@ export default function App() {
                     Cancel
                   </button>
                   <button
+                    type="button"
                     className="btn btn-secondary btn-block"
                     onClick={() => handleClearConfirm(false)}
                     disabled={clearing}
@@ -234,6 +357,7 @@ export default function App() {
                 </div>
                 {completedCount > 0 && (
                   <button
+                    type="button"
                     className="btn btn-danger btn-block confirm-danger"
                     onClick={() => handleClearConfirm(true)}
                     disabled={clearing}
@@ -247,28 +371,16 @@ export default function App() {
         </div>
       )}
 
-      <div className="bottom-bar">
-        <div className="bottom-bar-left">
-          <button className="btn-icon" onClick={handleOpenFile} aria-label="Open file">
-            <FolderIcon size={16} />
-            <span className="btn-icon-text">Open file</span>
-          </button>
-        </div>
-        <div className="bottom-bar-right">
-          <button className="btn-icon" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title="Toggle theme">
-            {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
-            <span className="btn-icon-text">{theme === 'dark' ? 'Light' : 'Dark'}</span>
-          </button>
-        </div>
-      </div>
-
       {showMetadata && (
-        <div className="modal-overlay" onClick={(e) => {
-          if (e.target === e.currentTarget) {
-            if (typeof window !== 'undefined' && window.__stowRequestMetadataClose) window.__stowRequestMetadataClose();
-            else handleCloseMetadata();
-          }
-        }}>
+        <div
+          className="modal-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              if (typeof window !== 'undefined' && window.__stowRequestMetadataClose) window.__stowRequestMetadataClose();
+              else handleCloseMetadata();
+            }
+          }}
+        >
           <div className="modal-dialog modal-dialog-wide" role="dialog" aria-modal="true" aria-label="Metadata editor">
             <MetadataEditor
               filePath={selectedFile}
@@ -279,15 +391,22 @@ export default function App() {
         </div>
       )}
 
-      {toast && (
+      {toasts.length > 0 && (
         <div className="toast-stack" aria-live="polite">
-          <div className={`toast ${toast.type}`} role="status">
-            <span className="toast-dot" aria-hidden="true" />
-            <span className="toast-msg">{toast.message}</span>
-            <button className="toast-close" onClick={dismissToast} aria-label="Dismiss notification">
-              <XIcon size={14} />
-            </button>
-          </div>
+          {toasts.map((toast) => (
+            <div key={toast.id} className={`toast ${toast.type}`} role="status">
+              <span className="toast-dot" aria-hidden="true" />
+              <span className="toast-msg">{toast.message}</span>
+              <button
+                type="button"
+                className="toast-close"
+                onClick={() => dismissToast(toast.id)}
+                aria-label="Dismiss notification"
+              >
+                <XIcon size={14} />
+              </button>
+            </div>
+          ))}
         </div>
       )}
     </div>

@@ -11,10 +11,15 @@ function themeColors() {
     accent = cs.getPropertyValue('--accent').trim();
     accentHover = cs.getPropertyValue('--accent-hover').trim();
   } catch (_) {}
-  const theme = document.documentElement.dataset.theme;
-  const fallbackAccent = theme === 'light' ? '#2f5d50' : '#8fc4b2';
-  const fallbackProgress = theme === 'light' ? '#264c42' : '#a8d5c5';
-  return { wave: accent || fallbackAccent, progress: accentHover || fallbackProgress };
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const fallbackAccent = isLight ? '#0d9488' : '#2dd4bf';
+  const fallbackHover = isLight ? '#0f766e' : '#5eead4';
+  const region = isLight ? 'rgba(13, 148, 136, 0.16)' : 'rgba(45, 212, 191, 0.18)';
+  return {
+    wave: accent || fallbackAccent,
+    progress: accentHover || fallbackHover,
+    region,
+  };
 }
 
 function fmt(t) {
@@ -52,7 +57,7 @@ export default function WaveformTrim({ filePath, onTrimmed, showToast }) {
     const fetchParams = key ? { headers: { 'X-API-Key': key } } : undefined;
 
     const regions = RegionsPlugin.create();
-    const { wave, progress } = themeColors();
+    const { wave, progress, region } = themeColors();
     const ws = WaveSurfer.create({
       container: containerRef.current,
       waveColor: wave,
@@ -78,7 +83,7 @@ export default function WaveformTrim({ filePath, onTrimmed, showToast }) {
           end: d,
           drag: true,
           resize: true,
-          color: 'rgba(47,93,80,0.18)',
+          color: region,
         });
       } catch (_) {
         /* region unsupported — inputs still work */
@@ -231,11 +236,16 @@ export default function WaveformTrim({ filePath, onTrimmed, showToast }) {
   const interactiveDisabled = loading || waveFailed || noDuration;
 
   return (
-    <div className="waveform-section">
-      <h3 className="section-title">Trim audio</h3>
+    <div className="waveform-section waveform-card">
+      <div className="waveform-card-head">
+        <div>
+          <h3 className="section-title">Trim audio</h3>
+          <p className="form-hint form-hint-left">Trim re-encodes to Opus in place. The original file is overwritten.</p>
+        </div>
+      </div>
       {!waveFailed && (
         <div className="waveform-container" ref={containerRef}>
-          {loading && <div className="waveform-loading">Loading waveform...</div>}
+          {loading && <div className="waveform-loading">Loading waveform…</div>}
         </div>
       )}
       {waveFailed && (
@@ -245,6 +255,7 @@ export default function WaveformTrim({ filePath, onTrimmed, showToast }) {
       )}
       <div className="waveform-controls">
         <button
+          type="button"
           className="btn btn-secondary btn-small"
           onClick={togglePlay}
           disabled={interactiveDisabled}
@@ -255,6 +266,7 @@ export default function WaveformTrim({ filePath, onTrimmed, showToast }) {
           {fmt(current)} / {fmt(duration)}
         </span>
         <button
+          type="button"
           className="btn btn-secondary btn-small"
           onClick={previewKeep}
           disabled={interactiveDisabled}
@@ -262,7 +274,7 @@ export default function WaveformTrim({ filePath, onTrimmed, showToast }) {
           Preview selection
         </button>
       </div>
-      <div className="waveform-controls">
+      <div className="waveform-controls waveform-range-row">
         <label className="waveform-label">
           Start (s)
           <input
@@ -288,6 +300,7 @@ export default function WaveformTrim({ filePath, onTrimmed, showToast }) {
           />
         </label>
         <button
+          type="button"
           className="btn btn-secondary btn-small"
           onClick={() => handleStart(Number(current).toFixed(1))}
           disabled={interactiveDisabled}
@@ -295,6 +308,7 @@ export default function WaveformTrim({ filePath, onTrimmed, showToast }) {
           Set start to playhead
         </button>
         <button
+          type="button"
           className="btn btn-secondary btn-small"
           onClick={() => handleEnd(Number(current).toFixed(1))}
           disabled={interactiveDisabled}
@@ -304,11 +318,12 @@ export default function WaveformTrim({ filePath, onTrimmed, showToast }) {
       </div>
       <div className="waveform-controls">
         <button
+          type="button"
           className="btn btn-danger btn-small btn-block"
           onClick={doTrim}
           disabled={busy || noDuration}
         >
-          {trimming ? 'Trimming...' : 'Trim to keep selection'}
+          {trimming ? 'Trimming…' : 'Trim to keep selection'}
         </button>
       </div>
     </div>

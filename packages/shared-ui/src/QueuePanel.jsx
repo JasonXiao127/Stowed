@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   XIcon,
   PlayIcon,
@@ -9,35 +9,42 @@ import {
 } from './Icons.jsx';
 
 /**
- * Shared queue panel for Stow apps — flat rows, no cards.
+ * Shared queue panel for Stow apps — grouped, filterable studio queue.
+ * `onRetryAll` is called with the array of failed job ids.
  */
 
-function getStatusLabel(status, stage) {
-  if (status === 'Complete') return 'Downloaded';
-  if (status === 'Failed') return 'Failed';
-  if (status === 'Pending') return 'Pending';
+const FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'done', label: 'Done' },
+  { id: 'failed', label: 'Failed' },
+];
+
+function getStagePill(status, stage, isActive) {
+  if (status === 'Complete') return { label: 'Downloaded', tone: 'done' };
+  if (status === 'Failed') return { label: 'Failed', tone: 'failed' };
+  const s = String(stage || '').toLowerCase();
   const stages = {
-    fetching: 'Fetching video info',
-    downloading: 'Downloading',
-    converting: 'Converting',
-    tagging: 'Tagging',
-    cover: 'Embedding cover',
-    finishing: 'Finishing',
-    chapters: 'Chapters',
-    processing: 'Processing',
-    queued: 'Pending',
-    done: 'Downloaded',
-    failed: 'Failed',
+    fetching: ['Fetching', 'active'],
+    downloading: ['Downloading', 'active'],
+    converting: ['Converting', 'active'],
+    tagging: ['Tagging', 'active'],
+    cover: ['Cover', 'active'],
+    finishing: ['Finishing', 'active'],
+    chapters: ['Chapters', 'active'],
+    processing: ['Processing', 'active'],
+    queued: ['Pending', 'pending'],
+    done: ['Downloaded', 'done'],
+    failed: ['Failed', 'failed'],
   };
-  if (stage && stages[stage]) return stages[stage];
-  const labels = {
-    Pending: 'Pending',
-    Fetching: 'Fetching video info',
-    Processing: 'Downloading',
-    Complete: 'Downloaded',
-    Failed: 'Failed',
+  if (s && stages[s]) return { label: stages[s][0], tone: stages[s][1] };
+  if (status === 'Pending') return { label: 'Pending', tone: 'pending' };
+  if (status === 'Fetching') return { label: 'Fetching', tone: 'active' };
+  if (status === 'Processing') return { label: 'Downloading', tone: 'active' };
+  return {
+    label: status || (isActive ? 'Processing' : 'Pending'),
+    tone: isActive ? 'active' : 'pending',
   };
-  return labels[status] || status;
 }
 
 function formatBytes(n) {
@@ -112,7 +119,22 @@ function formatEta(eta) {
   return `${num}s left`;
 }
 
-export default function QueuePanel({ queue, onCancelAll, onCancelJob, onEditFile, onShowInFolder, onRetryJob, onRemoveJob, onPlayFile, thumbUrlFor }) {
+export default function QueuePanel({
+  queue = [],
+  onCancelAll,
+  onCancelJob,
+  onEditFile,
+  onShowInFolder,
+  onRetryJob,
+  onRemoveJob,
+  onPlayFile,
+  thumbUrlFor,
+  onRetryAll,
+  currentPlayingPath,
+  compact = false,
+}) {
+  const [filter, setFilter] = useState('all');
+
   if (queue.length === 0) return null;
 
   const isActiveJob = (j) => ['Pending', 'Fetching', 'Processing'].includes(j.status) ||
@@ -120,6 +142,16 @@ export default function QueuePanel({ queue, onCancelAll, onCancelJob, onEditFile
   const active = queue.filter(isActiveJob);
   const completed = queue.filter((j) => j.status === 'Complete');
   const failed = queue.filter((j) => j.status === 'Failed');
+
+  const counts = {
+    all: queue.length,
+    active: active.length,
+    done: completed.length,
+    failed: failed.length,
+  };
+  const statusBuckets = [active.length, completed.length, failed.length].filter((n) => n > 0).length;
+  const showFilters = statusBuckets > 1 || queue.length > 3;
+  const effectiveFilter = filter !== 'all' && counts[filter] === 0 ? 'all' : filter;
 
   const renderJob = (job) => {
     const status = (job && job.status) || 'Pending';
@@ -131,16 +163,27 @@ export default function QueuePanel({ queue, onCancelAll, onCancelJob, onEditFile
     const pct = Number(job.progress) || 0;
     const hasTotal = Number.isFinite(Number(job.totalBytes)) && Number(job.totalBytes) > 0;
     const title = job.title || hostnameOf(job.url) || 'Untitled';
-    const metaParts = [job.uploader, job.duration != null ? formatDuration(job.duration) : '', source].filter(Boolean);
+    const durationLabel = job.duration != null ? formatDuration(job.duration) : '';
     const speed = formatSpeed(job.speed);
     const eta = formatEta(job.eta);
-    const activeLine = isActive
-      ? [getStatusLabel(status, stage), pct > 0 ? `${Math.round(pct)}%` : '', speed, eta].filter(Boolean).join(' · ')
-      : '';
+    const pill = getStagePill(status, stage, isActive);
     const fileName = (job.outputPath || '').split('/').pop();
+    const isCurrent = Boolean(currentPlayingPath && job.outputPath && currentPlayingPath === job.outputPath);
+
+    const statParts = [];
+    if (isActive) {
+      if (pct > 0 || hasTotal) statParts.push(`${Math.round(pct)}%`);
+      if (speed) statParts.push(speed);
+      if (eta) statParts.push(eta);
+    }
+
+    const hasMeta = Boolean(job.uploader || durationLabel || source);
 
     return (
-      <div key={job.id} className={`queue-row ${status.toLowerCase()}`}>
+      <div
+        key={job.id}
+        className={`queue-row ${status.toLowerCase()}${isCurrent ? ' is-playing' : ''}`}
+      >
         <div className="queue-cover">
           {thumb ? (
             <img
@@ -154,98 +197,122 @@ export default function QueuePanel({ queue, onCancelAll, onCancelJob, onEditFile
           )}
         </div>
         <div className="queue-main">
-          <div className="queue-title" title={job.title || job.url}>
-            {title}
+          <div className="queue-title-row">
+            <div className="queue-title" title={job.title || job.url}>
+              {title}
+            </div>
+            {isCurrent && (
+              <span className="queue-now-playing" aria-label="Now playing">
+                <span className="queue-eq" aria-hidden="true">
+                  <span /><span /><span />
+                </span>
+                <span className="queue-now-playing-text">Playing</span>
+              </span>
+            )}
           </div>
-          {metaParts.length > 0 && (
-            <div className="queue-meta">{metaParts.join(' · ')}</div>
-          )}
-          {isActive && activeLine && (
-            <div className="queue-status">{activeLine}</div>
-          )}
-          {status === 'Complete' && (
-            <div className="queue-status queue-status-done">
-              <span className="status-dot" aria-hidden="true" />
-              Downloaded
+          {hasMeta && (
+            <div className="queue-meta">
+              {job.uploader && <span>{job.uploader}</span>}
+              {job.uploader && durationLabel && <span className="queue-meta-sep" aria-hidden="true">·</span>}
+              {durationLabel && <span>{durationLabel}</span>}
+              {durationLabel && source && <span className="queue-meta-sep" aria-hidden="true">·</span>}
+              {source && <span className="queue-source-badge">{source}</span>}
             </div>
           )}
-          {status === 'Failed' && job.error && (
-            <div className="queue-status queue-status-failed" title={job.error}>
-              <span className="status-dot" aria-hidden="true" />
-              {job.error}
-            </div>
-          )}
-          {job.warnings && job.warnings.length > 0 && (
-            <div className="queue-status queue-status-warn" title={job.warnings.join('\n')}>
-              {job.warnings.length} warning{job.warnings.length === 1 ? '' : 's'}
-            </div>
-          )}
-        </div>
-        <div className="queue-actions">
-          {isActive && (
-            <button
-              className="icon-btn"
-              onClick={() => onCancelJob(job.id)}
-              title="Cancel"
-              aria-label={`Cancel download ${title}`}
+          <div className="queue-status queue-status-row">
+            <span
+              className={`queue-stage-pill tone-${pill.tone}`}
+              data-stage={pill.label.toLowerCase()}
             >
-              <XIcon size={16} />
-            </button>
+              {pill.label}
+            </span>
+            {status === 'Failed' && job.error && (
+              <span className="queue-error" title={job.error}>{job.error}</span>
+            )}
+            {job.warnings && job.warnings.length > 0 && (
+              <span className="queue-warning" title={job.warnings.join('\n')}>
+                {job.warnings.length} warning{job.warnings.length === 1 ? '' : 's'}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="queue-side">
+          {isActive && statParts.length > 0 && (
+            <div className="queue-stats" aria-label={statParts.join(', ')}>
+              {statParts.map((part, i) => (
+                <React.Fragment key={i}>
+                  {i > 0 && <span className="queue-stat-sep" aria-hidden="true">·</span>}
+                  <span className="queue-stat">{part}</span>
+                </React.Fragment>
+              ))}
+            </div>
           )}
-          {status === 'Complete' && job.outputPath && (
-            <>
-              {onPlayFile && (
-                <button
-                  className="icon-btn"
-                  onClick={() => onPlayFile?.(job.outputPath)}
-                  title="Play"
-                  aria-label={`Play ${fileName}`}
-                >
-                  <PlayIcon size={16} />
-                </button>
-              )}
+          <div className="queue-actions">
+            {isActive && (
               <button
                 className="icon-btn"
-                onClick={() => onShowInFolder?.(job.outputPath)}
-                title="Save file"
-                aria-label={`Save file ${fileName}`}
+                onClick={() => onCancelJob(job.id)}
+                title="Cancel"
+                aria-label={`Cancel download ${title}`}
               >
-                <DownloadIcon size={16} />
+                <XIcon size={16} />
               </button>
-              <button
-                className="icon-btn"
-                onClick={() => onEditFile?.(job.outputPath)}
-                title="Edit metadata"
-                aria-label={`Edit metadata for ${fileName}`}
-              >
-                <PencilIcon size={16} />
-              </button>
-            </>
-          )}
-          {status === 'Failed' && (
-            <>
-              {onRetryJob && (
+            )}
+            {status === 'Complete' && job.outputPath && (
+              <>
+                {onPlayFile && (
+                  <button
+                    className="icon-btn"
+                    onClick={() => onPlayFile?.(job.outputPath)}
+                    title="Play"
+                    aria-label={`Play ${fileName}`}
+                  >
+                    <PlayIcon size={16} />
+                  </button>
+                )}
                 <button
                   className="icon-btn"
-                  onClick={() => onRetryJob(job.id)}
-                  title="Retry download"
-                  aria-label={`Retry download ${title}`}
+                  onClick={() => onShowInFolder?.(job.outputPath)}
+                  title="Save file"
+                  aria-label={`Save file ${fileName}`}
                 >
-                  <RetryIcon size={16} />
+                  <DownloadIcon size={16} />
                 </button>
-              )}
-              {onRemoveJob && (
                 <button
                   className="icon-btn"
-                  onClick={() => onRemoveJob(job.id)}
-                  title="Remove from list"
-                  aria-label={`Remove ${title}`}
+                  onClick={() => onEditFile?.(job.outputPath)}
+                  title="Edit metadata"
+                  aria-label={`Edit metadata for ${fileName}`}
                 >
-                  <XIcon size={16} />
+                  <PencilIcon size={16} />
                 </button>
-              )}
-            </>
-          )}
+              </>
+            )}
+            {status === 'Failed' && (
+              <>
+                {onRetryJob && (
+                  <button
+                    className="icon-btn"
+                    onClick={() => onRetryJob(job.id)}
+                    title="Retry download"
+                    aria-label={`Retry download ${title}`}
+                  >
+                    <RetryIcon size={16} />
+                  </button>
+                )}
+                {onRemoveJob && (
+                  <button
+                    className="icon-btn"
+                    onClick={() => onRemoveJob(job.id)}
+                    title="Remove from list"
+                    aria-label={`Remove ${title}`}
+                  >
+                    <XIcon size={16} />
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
         {isActive && (
           <div
@@ -277,19 +344,61 @@ export default function QueuePanel({ queue, onCancelAll, onCancelJob, onEditFile
     );
   };
 
+  const groups = [];
+  if (effectiveFilter === 'all') {
+    groups.push(['Active', active], ['Completed', completed], ['Failed', failed]);
+  } else if (effectiveFilter === 'active') {
+    groups.push(['Active', active]);
+  } else if (effectiveFilter === 'done') {
+    groups.push(['Completed', completed]);
+  } else if (effectiveFilter === 'failed') {
+    groups.push(['Failed', failed]);
+  }
+
   return (
-    <section className="section queue-section-block" aria-label="Download queue">
-      <div className="section-header">
-        <h2 className="section-title-main">Downloads <span className="count">{queue.length}</span></h2>
-        {queue.length > 0 && (
-          <button className="btn btn-ghost" onClick={onCancelAll}>
-            Clear list
-          </button>
-        )}
+    <section
+      className={`section queue-section-block${compact ? ' queue-compact' : ''}`}
+      aria-label="Download queue"
+    >
+      <div className="section-header queue-header">
+        <div className="queue-heading">
+          <h2 className="section-title-main">Downloads <span className="count">{queue.length}</span></h2>
+          {showFilters && (
+            <div className="queue-filter-pills" role="group" aria-label="Filter downloads">
+              {FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  className={`queue-filter-pill${effectiveFilter === f.id ? ' active' : ''}`}
+                  aria-pressed={effectiveFilter === f.id}
+                  onClick={() => setFilter(f.id)}
+                >
+                  {f.label}
+                  <span className="queue-filter-count">{counts[f.id]}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="queue-header-actions">
+          {failed.length > 0 && onRetryAll && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-small queue-retry-all"
+              onClick={() => onRetryAll(failed.map((j) => j.id))}
+            >
+              <RetryIcon size={14} />
+              Retry failed
+            </button>
+          )}
+          {queue.length > 0 && (
+            <button type="button" className="btn btn-ghost btn-small" onClick={onCancelAll}>
+              Clear list
+            </button>
+          )}
+        </div>
       </div>
-      {renderGroup('Active', active)}
-      {renderGroup('Completed', completed)}
-      {renderGroup('Failed', failed)}
+      {groups.map(([label, jobs]) => renderGroup(label, jobs))}
       {active.length === 0 && completed.length === 0 && failed.length === 0 && (
         <div className="queue-rows">{queue.map(renderJob)}</div>
       )}

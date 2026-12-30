@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { XIcon } from '@stowed/shared-ui';
+import { XIcon, DiscIcon } from '@stowed/shared-ui';
 
 const EMPTY_TAGS = {
   title: '',
@@ -138,7 +138,7 @@ export default function MetadataEditor({ filePath, onClose, showToast }) {
   };
 
   const handleSave = async () => {
-    if (!filePath || loadError) return;
+    if (!filePath || loadError || isSaving) return;
 
     setIsSaving(true);
     try {
@@ -153,7 +153,7 @@ export default function MetadataEditor({ filePath, onClose, showToast }) {
   };
 
   const handleChangeThumbnail = async () => {
-    if (loadError) return;
+    if (!filePath || loadError) return;
     try {
       const imagePath = await window.electronAPI.openImageDialog();
       if (imagePath) {
@@ -174,14 +174,25 @@ export default function MetadataEditor({ filePath, onClose, showToast }) {
     }
   };
 
+  const dirty = JSON.stringify(tags) !== JSON.stringify(initialTagsRef.current);
+  const fileName = (filePath || '').split('/').filter(Boolean).pop() || 'Metadata';
+
   return (
     <>
       {/* Modal Header */}
       <div className="modal-header">
         <div className="modal-title-wrap">
-          <h2 title={filePath}>{(filePath || '').split('/').filter(Boolean).pop() || 'Metadata'}</h2>
+          <h2 title={filePath || undefined}>{fileName}</h2>
+          {filePath && <div className="modal-subtitle" title={filePath}>{filePath}</div>}
         </div>
-        <button className="modal-close-btn" onClick={requestClose} aria-label="Close metadata editor"><XIcon size={16} /></button>
+        <button
+          type="button"
+          className="modal-close-btn"
+          onClick={requestClose}
+          aria-label="Close metadata editor"
+        >
+          <XIcon size={16} />
+        </button>
       </div>
 
       {/* Modal Body */}
@@ -194,7 +205,7 @@ export default function MetadataEditor({ filePath, onClose, showToast }) {
             </div>
           </div>
         ) : isLoading ? (
-          <div className="metadata-empty">
+          <div className="metadata-empty" role="status">
             <div>Loading metadata...</div>
           </div>
         ) : loadError ? (
@@ -203,6 +214,7 @@ export default function MetadataEditor({ filePath, onClose, showToast }) {
             <div className="sub">{loadError}</div>
             <div className="form-actions form-actions-save">
               <button
+                type="button"
                 className="btn btn-secondary btn-small"
                 onClick={() => loadMetadata(filePath)}
               >
@@ -212,116 +224,141 @@ export default function MetadataEditor({ filePath, onClose, showToast }) {
           </div>
         ) : (
           <div className="metadata-panel">
-            <div className="metadata-content">
-              {/* File Path */}
-              <div className="file-selector">
-                <div className="file-path" title={filePath}>
-                  {filePath}
+            <div className="metadata-layout">
+              <aside className="metadata-cover-card" aria-label="Cover art">
+                <div className="metadata-cover-frame">
+                  {coverArtUrl ? (
+                    <img
+                      className="thumbnail-image"
+                      src={coverArtUrl}
+                      alt="Cover art"
+                    />
+                  ) : (
+                    <div className="thumbnail-placeholder">
+                      <DiscIcon size={26} />
+                      <span>No cover art</span>
+                    </div>
+                  )}
                 </div>
-              </div>
-
-              {/* Thumbnail */}
-              <div className="thumbnail-container">
-                {coverArtUrl ? (
-                  <img
-                    className="thumbnail-image"
-                    src={coverArtUrl}
-                    alt="Cover Art"
-                  />
-                ) : (
-                  <div className="thumbnail-placeholder">No Cover Art</div>
-                )}
                 <button
+                  type="button"
                   className="btn btn-secondary btn-small"
                   onClick={handleChangeThumbnail}
                   disabled={isSaving}
                 >
-                  Change Thumbnail
+                  Change cover
                 </button>
-              </div>
+              </aside>
 
-              {/* Metadata Form */}
-              <div className="metadata-form">
-                <div className="form-group">
-                  <label className="form-label">Title</label>
-                  <input
-                    className="form-input"
-                    type="text"
-                    value={tags.title}
-                    onChange={handleChange('title')}
-                    placeholder="Song Title"
-                  />
-                </div>
+              <div className="metadata-fields">
+                <div className="metadata-form">
+                  <div className="form-group full">
+                    <label className="form-label" htmlFor="metadata-title">Title</label>
+                    <input
+                      id="metadata-title"
+                      className="form-input"
+                      type="text"
+                      value={tags.title}
+                      onChange={handleChange('title')}
+                      placeholder="Song Title"
+                    />
+                  </div>
 
-                <div className="form-group">
-                  <label className="form-label">Artist</label>
-                  <input
-                    className="form-input"
-                    type="text"
-                    value={tags.artist}
-                    onChange={handleChange('artist')}
-                    placeholder="Artist Name"
-                  />
-                </div>
+                  <div className="form-group full">
+                    <label className="form-label" htmlFor="metadata-artist">Artist</label>
+                    <input
+                      id="metadata-artist"
+                      className="form-input"
+                      type="text"
+                      value={tags.artist}
+                      onChange={handleChange('artist')}
+                      placeholder="Artist Name"
+                    />
+                  </div>
 
-                <div className="form-group">
-                  <label className="form-label">Album</label>
-                  <input
-                    className="form-input"
-                    type="text"
-                    value={tags.album}
-                    onChange={handleChange('album')}
-                    placeholder="Album Name"
-                  />
-                </div>
+                  <div className="form-group full">
+                    <label className="form-label" htmlFor="metadata-album">Album</label>
+                    <input
+                      id="metadata-album"
+                      className="form-input"
+                      type="text"
+                      value={tags.album}
+                      onChange={handleChange('album')}
+                      placeholder="Album Name"
+                    />
+                  </div>
 
-                <div className="form-group">
-                  <label className="form-label">Track</label>
-                  <input
-                    className="form-input"
-                    type="text"
-                    value={tags.track}
-                    onChange={handleChange('track')}
-                    placeholder="Track Number"
-                  />
-                </div>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="metadata-track">Track</label>
+                    <input
+                      id="metadata-track"
+                      className="form-input"
+                      type="text"
+                      value={tags.track}
+                      onChange={handleChange('track')}
+                      placeholder="Track Number"
+                    />
+                  </div>
 
-                <div className="form-group">
-                  <label className="form-label">Genre</label>
-                  <input
-                    className="form-input"
-                    type="text"
-                    value={tags.genre}
-                    onChange={handleChange('genre')}
-                    placeholder="Genre"
-                  />
-                </div>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="metadata-year">Year</label>
+                    <input
+                      id="metadata-year"
+                      className="form-input"
+                      type="text"
+                      value={tags.year}
+                      onChange={handleChange('year')}
+                      placeholder="Year"
+                    />
+                  </div>
 
-                <div className="form-group">
-                  <label className="form-label">Year</label>
-                  <input
-                    className="form-input"
-                    type="text"
-                    value={tags.year}
-                    onChange={handleChange('year')}
-                    placeholder="Year"
-                  />
-                </div>
-
-                <div className="form-actions">
-                  <button
-                    className="btn btn-primary"
-                    onClick={handleSave}
-                    disabled={isSaving || JSON.stringify(tags) === JSON.stringify(initialTagsRef.current)}
-                  >
-                    {isSaving ? 'Saving…' : 'Save changes'}
-                  </button>
+                  <div className="form-group full">
+                    <label className="form-label" htmlFor="metadata-genre">Genre</label>
+                    <input
+                      id="metadata-genre"
+                      className="form-input"
+                      type="text"
+                      value={tags.genre}
+                      onChange={handleChange('genre')}
+                      placeholder="Genre"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         )}
       </div>
+
+      {filePath && !isLoading && !loadError && (
+        <div className="modal-footer metadata-footer">
+          <span
+            className={`metadata-dirty-pill${dirty ? ' is-dirty' : ''}`}
+            role="status"
+            aria-live="polite"
+          >
+            {dirty ? 'Unsaved changes' : 'Saved'}
+          </span>
+          <div className="metadata-footer-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-small"
+              onClick={requestClose}
+              disabled={isSaving}
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-small"
+              onClick={handleSave}
+              disabled={isSaving || !dirty}
+            >
+              {isSaving ? 'Saving…' : 'Save changes'}
+            </button>
+          </div>
+        </div>
+      )}
     </>
   );
 }
