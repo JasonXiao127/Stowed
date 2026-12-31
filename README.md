@@ -30,6 +30,8 @@ docker compose pull && docker compose up -d
 
 The default `docker-compose.yml` is pull-only and runs the GHCR image. For a
 local source build, use `docker-compose.build.yml` (see the web README).
+Using Portainer, Dockge, or a Compose stack? Copy the ready-made Docker Stack
+YAML from the [web README](apps/stowed-web/README.md#copy-paste-docker-stack-portainer--dockge--compose-stacks).
 
 Details (permissions, API key, build-from-source, publishing to GitHub
 Container Registry `ghcr.io/jasonxiao127/stowed`): see [`apps/stowed-web/README.md`](apps/stowed-web/README.md).

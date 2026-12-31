@@ -90,6 +90,72 @@ mkdir -p downloads config && sudo chown -R 1000:1000 downloads config && docker 
 (The port in the `echo` matches the `x-stow-port: &stow_port` anchor above;
 update it if you change that line.)
 
+### Copy-paste Docker Stack (Portainer / Dockge / Compose stacks)
+
+The steps above use the repo's `docker-compose.yml` (relative `./downloads` and
+`./config` bind mounts). If you paste YAML directly into Portainer, Dockge, or
+another Compose stack manager, use this self-contained stack instead — it pulls
+the same GHCR image (`ghcr.io/jasonxiao127/stowed:latest`) and keeps the same
+hardening. **Replace `/path/to/music` and `/path/to/stow/config` with real host
+paths** and make sure they are writable by your `PUID:PGID` (e.g.
+`sudo chown -R 1000:1000 /path/to/music /path/to/stow/config`).
+
+```yaml
+services:
+  stowed-web:
+    image: ghcr.io/jasonxiao127/stowed:latest
+    container_name: stowed-web
+    # ---- Web UI port (edit this ONE line to change it) ----
+    x-stow-port: &stow_port 5183
+
+    ports:
+      - target: *stow_port
+        published: *stow_port
+        protocol: tcp
+
+    environment:
+      STOW_DOWNLOAD_DIR: /downloads
+      STOW_CONFIG_DIR: /config
+      STOW_HOST: 0.0.0.0
+      STOW_PORT: *stow_port
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      # Optional: shared secret for LAN access (blank = no auth, trusted LAN).
+      STOW_API_KEY: ${STOW_API_KEY:-}
+      # Hostnames allowed to reach the API/WebSocket (e.g. "media-pc:5183").
+      STOW_ALLOWED_HOSTS: ${STOW_ALLOWED_HOSTS:-}
+      # SSRF guard: set to 1 to allow downloads from private/LAN addresses.
+      STOW_ALLOW_PRIVATE_IP_URLS: ${STOW_ALLOW_PRIVATE_IP_URLS:-}
+
+    # Run as your uid:gid so files match your media-folder permissions.
+    user: "${PUID:-1000}:${PGID:-1000}"
+    # ---- Hardening ------------------------------------------------------
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    init: true
+    volumes:
+      - /path/to/music:/downloads
+      - /path/to/stow/config:/config
+
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:$$STOW_PORT/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+```
+
+Then deploy the stack and open `http://<machine-ip>:5183`. If the GHCR package
+is private, configure registry credentials or `docker login ghcr.io` on the
+host first. The repo's `docker-compose.yml` quick start above remains the
+recommended path for a local clone.
+
 ### Build from source (optional)
 
 The default `docker-compose.yml` is pull-only: it runs the published
@@ -166,7 +232,7 @@ docker push ghcr.io/jasonxiao127/stowed:1.0.3
 - The home page has a **Library** panel browsing audio files already in the
   download directory (server-side), with per-file Edit and Download actions.
 - **"Show in Folder"** downloads/opens the file in the browser instead of a file manager.
-- The **API key** lives under Settings (gear icon, top-right), not a bottom bar.
+- The **API key** lives under **Settings** in the sidebar (bottom tab bar on mobile), which opens the dedicated Settings view with Access, Engine, Downloads, and Cookies cards — not a top-right gear icon or bottom bar.
 - Editing **tags** works on any supported format. Replacing **cover art** works on
   MP3/MP4/FLAC/M4A via an attached-picture stream, and Ogg Opus/Ogg Vorbis via
   an embedded `METADATA_BLOCK_PICTURE` comment (written natively, since FFmpeg
